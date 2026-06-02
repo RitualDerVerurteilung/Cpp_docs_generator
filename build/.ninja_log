@@ -1,0 +1,16 @@
+# ninja log v7
+117	193	8020650411086525	CMakeFiles/doc_generator.dir/src/main.cpp.obj	41b195e9e6f7e272
+138	2337	8020650411297212	CMakeFiles/doc_generator.dir/src/utils/CoverageCalculator.cpp.obj	f07f832c84a0f270
+125	2368	8020650411161808	CMakeFiles/doc_generator.dir/src/model/ProjectModel.cpp.obj	e993a1d92cd93e0e
+134	2890	8020650411252072	CMakeFiles/doc_generator.dir/src/parser/ParserFactory.cpp.obj	d9855b5109dadcd0
+146	2947	8020650411377293	CMakeFiles/doc_generator.dir/src/utils/Logger.cpp.obj	b64dbc850841cf18
+96	3014	8020650410875265	CMakeFiles/doc_generator.dir/src/comment/TripleSlashStrategy.cpp.obj	a4600cceb810487b
+59	3119	8020650410504320	CMakeFiles/doc_generator.dir/src/command/CoverageCommand.cpp.obj	23abf2155aa1e4fe
+142	3153	8020650411337289	CMakeFiles/doc_generator.dir/src/utils/HtmlGenerator.cpp.obj	bcc5f21beabbaa0d
+92	3194	8020650410835236	CMakeFiles/doc_generator.dir/src/comment/DoxygenStrategy.cpp.obj	68f736c5078947a6
+66	3258	8020650410584249	CMakeFiles/doc_generator.dir/src/command/GenerateHtmlCommand.cpp.obj	a9abf51cd663cca7
+107	3264	8020650411016432	CMakeFiles/doc_generator.dir/src/core/Application.cpp.obj	51486a7308fc6b79
+72	3326	8020650410635524	CMakeFiles/doc_generator.dir/src/command/ParseCommand.cpp.obj	36ece04bbd59c495
+81	3456	8020650410729888	CMakeFiles/doc_generator.dir/src/command/ScanCommand.cpp.obj	6ef6564ec2953291
+129	4795	8020650411206965	CMakeFiles/doc_generator.dir/src/parser/CppFileParser.cpp.obj	90c00b101d2d915c
+4795	4984	8020650457862996	doc_generator.exe	cae6cb7946d17f30
