@@ -229,7 +229,7 @@ void HtmlGenerator::generate(const ProjectModel& model,
     display: inline-block;
   }
   .fn-brief   { font-size: .85rem; color: #475569; margin-top: 2px; }
-  .fn-details { font-size: .8rem;  color: #94a3b8; }
+  .fn-details { font-size: .8rem;  color: #7387a5; }
   .undoc-badge {
     font-size: .68rem; padding: 1px 7px; border-radius: 10px;
     background: #fee2e2; color: #b91c1c; font-weight: 600;

@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace {
+    // Убрать ведущие пробелы/табы и одиночный '*'
     std::string stripLeadingStar(const std::string& line) {
         size_t i = 0;
         while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
@@ -41,6 +42,10 @@ namespace {
     }
 }
 
+/**
+ * @brief Абракадабра.
+ * @details маааааааааааааааааааагия
+ */
 ParsedComment DoxygenStrategy::extract(const std::string& rawText) const {
     ParsedComment result;
     std::istringstream ss(rawText);

@@ -4,12 +4,6 @@
 #include <iostream>
 #include <iomanip>
 
-/**
- * @brief Подсчёт покрытия кода документацией.
- *
- * Просто подсчитывает. ключевое слово: абракадабра
- */
-
 void CoverageCommand::execute(ProjectContext& ctx) {
     CoverageReport report = CoverageCalculator::calculate(ctx.model);
 

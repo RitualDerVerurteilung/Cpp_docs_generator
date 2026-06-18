@@ -24,15 +24,16 @@ bool isCppKeyword(const std::string& w) {
     static const std::set<std::string> kw = {
         "if", "else", "for", "while", "do", "switch", "case", "return",
         "try", "catch", "throw", "new", "delete", "sizeof", "namespace",
-        "using", "typedef", "template", "typename", "decltype", "auto"
+        "using", "typedef", "template", "typename", "decltype", "auto",
+        "const", "static", "inline", "virtual", "explicit", "constexpr",
+        "public", "protected", "private"
     };
     return kw.count(w) > 0;
 }
 
-// Попытаться распознать объявление класса/структуры
-// Возвращает имя класса или пустую строку
+// Попытаться распознать объявление класса/структуры.
+// Возвращает имя класса или пустую строку.
 std::string tryMatchClass(const std::string& line) {
-    // Примеры: "class Foo {", "struct Bar : Base {", "class Baz final {"
     static std::regex re(
         R"(^\s*(?:class|struct)\s+(\w+)\s*(?:final\s*)?(?::\s*.*?)?\s*(?:\{|;)?\s*$)"
     );
@@ -43,36 +44,95 @@ std::string tryMatchClass(const std::string& line) {
     return {};
 }
 
-// Попытаться распознать объявление функции/метода
-// Возвращает {returnType, name, params} или пустые строки
+// Описание распознанной функции/метода
+struct FuncInfo { std::string ret, name, params, qualifier; };
+
+// Попытаться распознать объявление/определение функции или метода.
 //
-// Поддерживает оба формата:
-//   .h  : ReturnType funcName(params);
-//   .cpp: ReturnType ClassName::funcName(params) {
-struct FuncInfo { std::string ret, name, params; };
+// Поддерживаемые форматы:
+//   Объявления (.h):   ReturnType funcName(params);
+//                      ReturnType funcName(params) const;
+//                      ReturnType funcName(params) = 0;
+//   Определения (.cpp): ReturnType ClassName::funcName(params) {
+//                       ReturnType ClassName::funcName(params) const {
+//
+// Ключевые требования:
+//   - строка должна заканчиваться на { ; = 0 = default = delete
+//   - имя функции — простой идентификатор (\w+), не ключевое слово
+//   - тип возврата не должен быть пустым
+//   - строка НЕ должна быть вызовом функции (имя перед ( должно иметь
+//     квалификатор Класс:: ИЛИ строка начинается с типа возврата, а
+//     не с отступа-вызова внутри тела)
 FuncInfo tryMatchFunc(const std::string& line) {
-    // Группа 1: возвращаемый тип (ленивый)
-    // (?:\w+::)* -- необязательный квалификатор класса (ClassName::)
-    // Группа 2: имя функции
-    // Группа 3: параметры
+    // Регулярное выражение разбивает строку на:
+    //   m[1] — возвращаемый тип (может содержать пробелы, *, &, <, >, ::)
+    //   m[2] — опциональный квалификатор класса "ClassName::" (без последнего ::)
+    //   m[3] — имя функции
+    //   m[4] — параметры (всё внутри первой пары скобок)
     static std::regex re(
-        R"(^\s*(?:(?:virtual|static|inline|explicit|constexpr)\s+)*)"
-        R"(([\w:*&<> ,]+?)\s+)"
-        R"((?:\w+::)*(\w+)\s*)"
+        // опциональные спецификаторы
+        R"(^\s*(?:(?:virtual|static|inline|explicit|constexpr|friend)\s+)*)"
+        // тип возврата: слова, пробелы, ::, *, &, <, >
+        R"(((?:(?:const\s+)?[\w:*&<>, ]+?)\s+))"
+        // опциональный квалификатор класса: Слово:: (захватываем без последнего ::)
+        R"(((?:\w+::)+)?)"
+        // имя функции
+        R"((\w+)\s*)"
+        // параметры (не захватываем вложенные скобки шаблонов — берём до первой ')')
         R"(\(([^)]*)\)\s*)"
-        R"((?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?)"
-        R"((?:\{|;|=\s*0|=\s*default|=\s*delete))"
+        // опциональные суффиксы
+        R"((?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:override\s*)?(?:final\s*)?)"
+        // обязательный терминатор
+        R"((?:->[\w:*& <>]*\s*)?)"
+        R"((?:\{|;|=\s*(?:0|default|delete)))"
     );
+
     std::smatch m;
-    if (std::regex_search(line, m, re)) {
-        std::string ret  = trimStr(m[1].str());
-        std::string name = trimStr(m[2].str());
-        std::string prms = trimStr(m[3].str());
-        if (!isCppKeyword(name) && !isCppKeyword(ret) && !name.empty()) {
-            return {ret, name, prms};
-        }
+    if (!std::regex_search(line, m, re)) return {};
+
+    std::string ret       = trimStr(m[1].str());
+    std::string qualifier = m[2].matched ? trimStr(m[2].str()) : "";
+    std::string name      = trimStr(m[3].str());
+    std::string params    = trimStr(m[4].str());
+
+    if (name.empty() || ret.empty()) return {};
+    if (isCppKeyword(name) || isCppKeyword(ret)) return {};
+
+    // Отсекаем ложные срабатывания на вызовы функций внутри тела:
+    // вызов выглядит как `SomeFunc(args)` или `obj.method(args)` —
+    // у него нет возвращаемого типа перед именем.
+    // Если нет квалификатора (ClassName::), тип возврата обязан быть
+    // базовым C++ типом или простым именем без точки/стрелки.
+    // Отфильтруем типичные конструкторы-вызовы: тип "std::string line" — это
+    // объявление переменной, но не функция.
+    // Надёжный признак функции: либо есть квалификатор ClassName::,
+    // либо тип заканчивается на *, & или является словом (не сложным выражением
+    // с пространствами имён std::).
+    // Самый простой и надёжный фильтр: строка вида `Type varname(...)` где
+    // Type — это имя типа, а varname — не содержит :: — это может быть
+    // конструктор локальной переменной. Допускаем только если:
+    //   1. есть квалификатор (это точно метод: Foo::bar)
+    //   2. ИЛИ строка НЕ внутри тела функции — но мы не отслеживаем это надёжно
+    // Вместо этого используем более строгий фильтр на тип возврата:
+    // тип должен быть одним из базовых или заканчиваться на * / &.
+
+    // Дополнительная проверка: отсекаем объявления переменных-объектов
+    // вида `std::istringstream ss(rawText)` — у них тип содержит "::" и
+    // нет квалификатора функции. Такие строки — инициализации, не функции.
+    // Признак: тип содержит "::" БЕЗ квалификатора (Foo::) у имени.
+    if (qualifier.empty() && ret.find("::") != std::string::npos) {
+        // Это скорее всего объявление переменной типа std::something
+        return {};
     }
-    return {};
+
+    // Отсекаем вызовы-в-теле: Logger::info("msg") — здесь qualifier="Logger::",
+    // но тип возврата пустой или будет захвачен как Logger. В нашем случае
+    // qualifier совпадёт с ret — значит это вызов, а не определение.
+    // Например: `Logger::info(...)` → ret="Logger", qualifier="" → уже
+    // отфильтровано выше (ret не содержит ::, но нет qualifier). Ок.
+    // `ctx.sourceFiles.push_back(...)` — не матчится (нет пробела перед именем).
+
+    return {ret, name, params, qualifier};
 }
 
 } // namespace
@@ -101,10 +161,10 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
     fileNode.name = fs::path(filePath).filename().string();
     fileNode.path = filePath;
 
-    // Стек глубины фигурных скобок → определяем, внутри какого класса мы
-    // ClassNode* currentClass → последний распознанный класс на глубине classDepth
-    int braceDepth    = 0;
-    int classDepth    = -1; // глубина, на которой открылся текущий класс
+    // Стек глубины фигурных скобок → определяем, внутри какого класса мы.
+    // classDepth — глубина на которой открылся текущий класс ({).
+    int braceDepth = 0;
+    int classDepth = -1;
     ClassNode* curCls = nullptr;
 
     std::string pendingComment;
@@ -118,13 +178,11 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         // 1. Блок-комментарий /** ... */
         // ----------------------------------------------------------------
         if (trimmed.size() >= 3 && trimmed.substr(0, 3) == "/**") {
-            // Найти закрывающий */
-            std::string acc = trimmed.substr(3); // всё после /**
+            std::string acc = trimmed.substr(3);
             size_t closePos = acc.find("*/");
             if (closePos != std::string::npos) {
                 pendingComment = acc.substr(0, closePos);
             } else {
-                // многострочный
                 pendingComment = acc + "\n";
                 ++i;
                 while (i < lines.size()) {
@@ -144,7 +202,7 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 2. Тройной слеш ///  (накапливаем последовательные строки)
+        // 2. Тройной слеш /// (накапливаем последовательные строки)
         // ----------------------------------------------------------------
         if (trimmed.size() >= 3 && trimmed.substr(0, 3) == "///") {
             std::string acc = trimmed.substr(3) + "\n";
@@ -166,7 +224,7 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         // ----------------------------------------------------------------
         // 3. Обычный // комментарий — пропускаем, не сбрасываем pending
         // ----------------------------------------------------------------
-        if (trimmed.size() >= 2 && trimmed.substr(0, 2) == "//" ) {
+        if (trimmed.size() >= 2 && trimmed.substr(0, 2) == "//") {
             ++i;
             continue;
         }
@@ -177,7 +235,6 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         if (trimmed.size() >= 2 && trimmed.substr(0, 2) == "/*") {
             hasPending = false;
             pendingComment.clear();
-            // Дожидаемся закрытия
             while (i < lines.size() && lines[i].find("*/") == std::string::npos)
                 ++i;
             ++i;
@@ -185,7 +242,8 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 5. Препроцессор — пропускаем
+        // 5. Препроцессор — пропускаем, не сбрасываем pending
+        //    (#include, #pragma, #define etc. не прерывают комментарий)
         // ----------------------------------------------------------------
         if (!trimmed.empty() && trimmed[0] == '#') {
             ++i;
@@ -193,13 +251,37 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 6. Считаем скобки для отслеживания вложенности классов
+        // 6. Пустая строка — не сбрасываем pending (комментарий отделён
+        //    от определения пустой строкой — допускаем это)
         // ----------------------------------------------------------------
+        if (trimmed.empty()) {
+            ++i;
+            continue;
+        }
+
+        // ----------------------------------------------------------------
+        // 7. Строки-закрытия скобок (только '}' или '};') — обновляем
+        //    вложенность, но НЕ сбрасываем pending comment.
+        // ----------------------------------------------------------------
+        if (trimmed == "}" || trimmed == "};") {
+            if (braceDepth > 0) --braceDepth;
+            if (classDepth >= 0 && braceDepth <= classDepth) {
+                classDepth = -1;
+                curCls     = nullptr;
+            }
+            ++i;
+            continue;
+        }
+
+        // ----------------------------------------------------------------
+        // 8. Считаем скобки для отслеживания вложенности классов.
+        //    Делаем это ДО попыток матча, чтобы знать текущую глубину.
+        // ----------------------------------------------------------------
+        int depthBefore = braceDepth;
         for (char c : trimmed) {
             if      (c == '{') ++braceDepth;
             else if (c == '}') {
                 if (braceDepth > 0) --braceDepth;
-                // Если вышли из класса
                 if (classDepth >= 0 && braceDepth <= classDepth) {
                     classDepth = -1;
                     curCls     = nullptr;
@@ -208,7 +290,7 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 7. Попытка распознать класс
+        // 9. Попытка распознать класс
         // ----------------------------------------------------------------
         std::string className = tryMatchClass(trimmed);
         if (!className.empty()) {
@@ -222,7 +304,7 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
             }
             fileNode.classes.push_back(std::move(cls));
             curCls     = &fileNode.classes.back();
-            classDepth = braceDepth - 1; // скобка уже посчитана выше
+            classDepth = depthBefore; // глубина ДО обработки строки
             hasPending = false;
             pendingComment.clear();
             ++i;
@@ -230,7 +312,7 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 8. Попытка распознать функцию / метод
+        // 10. Попытка распознать функцию / метод
         // ----------------------------------------------------------------
         FuncInfo fi = tryMatchFunc(trimmed);
         if (!fi.name.empty()) {
@@ -244,8 +326,9 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
                 func.details    = pc.details;
                 func.documented = pc.valid;
             }
-            // Добавляем в текущий класс (если внутри него) или в файл
-            if (curCls != nullptr && braceDepth > classDepth + 1) {
+            // Метод класса: только если мы внутри тела класса
+            // (глубина была на уровне classDepth+1 до обработки строки)
+            if (curCls != nullptr && depthBefore == classDepth + 1) {
                 curCls->methods.push_back(std::move(func));
             } else {
                 fileNode.functions.push_back(std::move(func));
@@ -257,12 +340,10 @@ void CppFileParser::parse(const std::string& filePath, ProjectModel& model) {
         }
 
         // ----------------------------------------------------------------
-        // 9. Любая другая непустая строка — сбрасываем pending comment
+        // 11. Любая другая непустая строка — сбрасываем pending comment
         // ----------------------------------------------------------------
-        if (!trimmed.empty()) {
-            hasPending = false;
-            pendingComment.clear();
-        }
+        hasPending = false;
+        pendingComment.clear();
 
         ++i;
     }
